@@ -4,22 +4,30 @@ A web-based tool to convert YouTube videos to text using OpenAI's Whisper AI.
 
 ## Features
 
-- Paste any YouTube URL to transcribe
+- Paste any YouTube URL to transcribe, or upload an audio/video file
 - **Multi-language support**: English, Russian, and Armenian
 - Choose from multiple Whisper models (tiny, base, small, medium, large) for English
 - Specialized fine-tuned models for Russian and Armenian from HuggingFace
+- **Compact Armenian model**: 442 MB on Apple Silicon (MLX 4-bit) instead of 3.1 GB, about 6× faster
+- The Armenian model loads at startup, so the first job doesn't wait
+- One model in memory at a time; jobs run one after another
 - Real-time progress updates
 - Download MP3 audio and transcript text files
 
 ## Supported Languages
 
-| Language | Model | Source |
+| Language | Model | Engine |
 |----------|-------|--------|
-| English | OpenAI Whisper (selectable size) | Standard |
-| Russian | whisper-large-v3-russian | [HuggingFace](https://huggingface.co/ditord/whisper-large-v3-russian) |
-| Armenian | whisper-large-v3-turbo-armenian | [HuggingFace](https://huggingface.co/ditord/whisper-large-v3-turbo-armenian) |
+| English | OpenAI Whisper (selectable size) | openai-whisper |
+| Russian | [ditord/whisper-large-v3-russian](https://huggingface.co/ditord/whisper-large-v3-russian) | transformers |
+| Armenian (Mac, Apple Silicon) | [ditord/whisper-large-v3-turbo-armenian-mlx-4bit](https://huggingface.co/ditord/whisper-large-v3-turbo-armenian-mlx-4bit) (442 MB) | MLX |
+| Armenian (Linux, Docker) | [ditord/whisper-large-v3-turbo-armenian-ct2-int8](https://huggingface.co/ditord/whisper-large-v3-turbo-armenian-ct2-int8) (780 MB) | faster-whisper |
 
-**Fallback:** If specialized models are unavailable, the app automatically falls back to standard Whisper with the appropriate language setting.
+Other Armenian versions: [8-bit MLX](https://huggingface.co/ditord/whisper-large-v3-turbo-armenian-mlx-8bit) (824 MB) and [float16 transformers](https://huggingface.co/ditord/whisper-large-v3-turbo-armenian-fp16) (1.5 GB). All are conversions of [Chillarmo/whisper-large-v3-turbo-armenian](https://huggingface.co/Chillarmo/whisper-large-v3-turbo-armenian) (Apache 2.0), made with `tools/convert_model.py`.
+
+**Long audio:** the Russian and Armenian models were trained on single short sentences, so the app cuts audio at pauses (Silero voice detector) into pieces of up to 10 seconds and transcribes each one. On a 55-second Armenian test clip this lowered the character error rate from 8.9% (the previous 30-second chunks, which dropped text) to 4.7%.
+
+**Fallback:** if a specialized model can't be loaded, the app unloads it and uses standard Whisper `turbo` with the right language setting.
 
 ## Quick Start (macOS)
 
@@ -165,7 +173,18 @@ sudo ufw allow 5000/tcp
 |----------|---------|-------------|
 | `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for network access) |
 | `PORT` | `5000` | Server port |
-| `DEBUG` | `false` | Enable debug mode |
+| `DEBUG` | `false` | Flask debug mode (development only; never on a network) |
+| `ENGINE` | auto | `mlx` (Apple Silicon), `faster-whisper` (elsewhere) or `transformers` |
+| `PRELOAD_LANGUAGE` | `armenian` | Model to load at startup; `none` to skip |
+| `ARMENIAN_MLX_MODEL` | `ditord/whisper-large-v3-turbo-armenian-mlx-4bit` | Use `...-mlx-8bit` for the larger MLX version |
+| `ARMENIAN_CT2_MODEL` | `ditord/whisper-large-v3-turbo-armenian-ct2-int8` | faster-whisper model |
+| `ARMENIAN_HF_MODEL` | `ditord/whisper-large-v3-turbo-armenian-fp16` | transformers model |
+| `MAX_PIECE_SECONDS` | `10` | Longest audio piece sent to the Russian/Armenian models |
+| `FALLBACK_WHISPER_MODEL` | `turbo` | Standard Whisper used if a specialized model fails |
+| `CPU_THREADS` | `0` (auto) | CPU threads for faster-whisper |
+| `BATCH_SIZE` | `4` | Pieces per batch for the transformers engine |
+
+The `/health` endpoint shows the engine and the loaded model.
 
 ---
 
@@ -182,13 +201,14 @@ pip install huggingface_hub
 ### Download Russian Model (~3GB)
 
 ```bash
-huggingface-cli download antony66/whisper-large-v3-russian
+hf download ditord/whisper-large-v3-russian
 ```
 
-### Download Armenian Model (~3GB)
+### Download Armenian Model
 
 ```bash
-huggingface-cli download Chillarmo/whisper-large-v3-turbo-armenian
+hf download ditord/whisper-large-v3-turbo-armenian-mlx-4bit   # Mac, 442 MB
+hf download ditord/whisper-large-v3-turbo-armenian-ct2-int8   # Linux/Docker, 780 MB
 ```
 
 ### Custom Cache Location (Optional)
@@ -197,8 +217,8 @@ By default, models are cached in `~/.cache/huggingface/hub/`. To use a custom lo
 
 ```bash
 export HF_HOME=/path/to/your/models
-huggingface-cli download antony66/whisper-large-v3-russian
-huggingface-cli download Chillarmo/whisper-large-v3-turbo-armenian
+hf download ditord/whisper-large-v3-russian
+hf download ditord/whisper-large-v3-turbo-armenian-mlx-4bit
 ```
 
 Set `HF_HOME` before running the app to use models from your custom location.
@@ -216,3 +236,12 @@ Set `HF_HOME` before running the app to use models from your custom location.
 | large | 1.5 GB | Slowest | Best |
 
 English Whisper models are downloaded automatically on first use.
+
+---
+
+## Tools
+
+- `tools/convert_model.py`: converts a fine-tuned Whisper model into float16, MLX (16/8/4-bit) and CTranslate2 int8.
+- `tools/write_model_cards.py`: writes the HuggingFace model cards for those conversions.
+- `tools/check_models.py`: compares the converted models with the original on Common Voice clips.
+- `tools/smoke_test.py`: loads each engine's Armenian model and transcribes one file.
