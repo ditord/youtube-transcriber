@@ -13,3 +13,7 @@ downloads/
 # IDE
 .idea/
 .vscode/
+
+# Local environment and converted models
+.venv/
+build/
